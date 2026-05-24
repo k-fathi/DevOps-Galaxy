@@ -27,6 +27,9 @@ db.enablePersistence().catch((err) => {
 
 let roadmapNodes = []; // Fetched dynamically
 let parallelNodes = []; // Fetched dynamically
+let courseNotifications = []; // Fetched dynamically
+let notificationsUnsubscribe = null;
+let editingNotificationId = null;
 
 // ADMIN CONFIG
 // ADMIN CONFIG
@@ -114,11 +117,15 @@ auth.onAuthStateChanged(async (user) => {
         // 3. Initialize Linux Roadmap Real-time Listener
         initializeRoadmapListener();
 
-        // 4. Recalculate progress based on current roadmap
+        // 4. Initialize Udemy alerts listener
+        initializeCourseNotificationsListener();
+
+        // 5. Recalculate progress based on current roadmap
         await recalculateGlobalProgress();
 
         renderGalaxy();
         renderParallel();
+        renderNotifications();
         fetchLeaderboard();
     } else {
         // Show Landing, Hide Everything Else
@@ -126,6 +133,12 @@ auth.onAuthStateChanged(async (user) => {
         mainApp.classList.add('hidden');
         document.getElementById('user-ui').classList.add('hidden');
         authOverlay.classList.add('hidden');
+
+        if (notificationsUnsubscribe) {
+            notificationsUnsubscribe();
+            notificationsUnsubscribe = null;
+        }
+        courseNotifications = [];
 
         // Hide Chat Trigger
         const chatTrigger = document.getElementById('chatbot-trigger');
@@ -159,6 +172,34 @@ function initializeRoadmapListener() {
             console.log("✅ Linux roadmap data loaded and rendered.", linuxData);
         }, (error) => {
             console.error("⚠️ Error listening to Linux roadmap:", error);
+        });
+}
+
+function initializeCourseNotificationsListener() {
+    if (notificationsUnsubscribe) {
+        notificationsUnsubscribe();
+        notificationsUnsubscribe = null;
+    }
+
+    notificationsUnsubscribe = db.collection('course_notifications')
+        .onSnapshot((snapshot) => {
+            courseNotifications = [];
+
+            snapshot.forEach((doc) => {
+                const data = doc.data();
+                data.id = doc.id;
+                courseNotifications.push(data);
+            });
+
+            courseNotifications.sort((a, b) => {
+                const orderA = typeof a.order === 'number' ? a.order : (a.createdAt?.toMillis ? a.createdAt.toMillis() : 0);
+                const orderB = typeof b.order === 'number' ? b.order : (b.createdAt?.toMillis ? b.createdAt.toMillis() : 0);
+                return orderA - orderB;
+            });
+
+            renderNotifications();
+        }, (error) => {
+            console.error('⚠️ Error listening to course notifications:', error);
         });
 }
 
@@ -1170,6 +1211,7 @@ function toggleEditMode(checked) {
     }
     renderGalaxy(); // Re-render to show/hide edit controls & handles
     renderParallel();
+    renderNotifications();
 }
 
 // --- TRULY SMART ICON SEARCH ---
@@ -1776,6 +1818,253 @@ function updateLines() {
 
 
 window.addEventListener('resize', updateLines);
+
+function getNotificationDate(value) {
+    if (!value) return null;
+    if (typeof value.toDate === 'function') return value.toDate();
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function formatNotificationDate(value) {
+    const d = getNotificationDate(value);
+    if (!d) return 'TBA';
+    return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+function syncNotificationFormMode() {
+    const type = document.getElementById('notification-type');
+    const label = document.getElementById('notification-valid-label');
+    if (!type || !label) return;
+    label.textContent = type.value === 'limited' ? 'Free Until' : 'Coupon Valid Until';
+}
+
+function openNotificationModal(notification = null) {
+    editingNotificationId = notification?.id || null;
+
+    const modal = document.getElementById('notification-edit-modal');
+    const title = document.getElementById('notification-modal-title');
+    const type = document.getElementById('notification-type');
+    const courseTitle = document.getElementById('notification-title');
+    const courseUrl = document.getElementById('notification-url');
+    const couponCode = document.getElementById('notification-coupon-code');
+    const couponUrl = document.getElementById('notification-coupon-url');
+    const validUntil = document.getElementById('notification-valid-until');
+
+    if (!modal || !type || !courseTitle || !courseUrl || !couponCode || !couponUrl || !validUntil) return;
+
+    type.value = notification?.offerType || (notification?.couponCode ? 'coupon' : 'limited');
+    courseTitle.value = notification?.title || '';
+    courseUrl.value = notification?.url || '';
+    couponCode.value = notification?.couponCode || '';
+    couponUrl.value = notification?.couponUrl || '';
+
+    const dateValue = notification?.validUntil ? getNotificationDate(notification.validUntil) : null;
+    validUntil.value = dateValue ? dateValue.toISOString().split('T')[0] : '';
+
+    title.textContent = editingNotificationId ? 'Edit Udemy Alert' : 'Add Udemy Alert';
+    syncNotificationFormMode();
+    modal.classList.add('visible');
+}
+
+function closeNotificationModal() {
+    const modal = document.getElementById('notification-edit-modal');
+    if (modal) modal.classList.remove('visible');
+    editingNotificationId = null;
+}
+
+function getNotificationStatus(notification) {
+    const endDate = getNotificationDate(notification.validUntil);
+    if (!endDate) return { label: 'Active', tone: 'success' };
+
+    const endOfDay = new Date(endDate);
+    endOfDay.setHours(23, 59, 59, 999);
+
+    if (endOfDay.getTime() < Date.now()) {
+        return { label: 'Expired', tone: 'danger' };
+    }
+
+    return { label: 'Live', tone: 'success' };
+}
+
+function renderNotifications() {
+    const container = document.getElementById('tab-notifications');
+    if (!container) return;
+
+    container.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px;';
+    header.innerHTML = `
+        <div>
+            <div style="font-size:1rem; font-weight:700; color:var(--text-main);">Udemy Coupon & Limited-Time Deals</div>
+            <div style="font-size:0.8rem; color:var(--text-muted);">Use it only for coupon-based offers or free courses with an expiry date.</div>
+        </div>
+    `;
+
+    if (isEditMode) {
+        const addBtn = document.createElement('button');
+        addBtn.className = 'action-btn';
+        addBtn.textContent = '+ Add Alert';
+        addBtn.style.cssText = 'padding:10px 14px; white-space:nowrap; flex-shrink:0;';
+        addBtn.onclick = () => openNotificationModal();
+        header.appendChild(addBtn);
+    }
+
+    container.appendChild(header);
+
+    const list = document.createElement('div');
+    list.className = 'notification-list';
+    container.appendChild(list);
+
+    if (!courseNotifications.length) {
+        const empty = document.createElement('div');
+        empty.className = 'notification-empty';
+        empty.textContent = isEditMode ? 'No deals yet. Add the first coupon or limited-time free offer.' : 'No Udemy deals yet.';
+        list.appendChild(empty);
+        return;
+    }
+
+    courseNotifications.forEach((notification) => {
+        const status = getNotificationStatus(notification);
+        const hasCoupon = !!(notification.couponCode && notification.couponCode.trim());
+        const targetLabel = notification.offerType === 'limited' || !hasCoupon ? 'Free Until' : 'Coupon Valid Until';
+        const validUntil = formatNotificationDate(notification.validUntil);
+
+        const card = document.createElement('div');
+        card.className = 'notification-card';
+        const courseUrl = notification.url ? ensureAbsoluteUrl(notification.url) : '#';
+        const couponLink = notification.couponUrl ? ensureAbsoluteUrl(notification.couponUrl) : '';
+
+        card.innerHTML = `
+            <div class="notification-card-top">
+                <div style="min-width:0;">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+                        <span class="notification-kind">${notification.offerType === 'limited' || !hasCoupon ? 'Limited Free' : 'Coupon Deal'}</span>
+                        <span class="notification-status ${status.tone}">${status.label}</span>
+                    </div>
+                    <div class="notification-title">${notification.title || 'Untitled Course'}</div>
+                    <div class="notification-subtitle">${targetLabel}: ${validUntil}</div>
+                </div>
+                <div class="notification-actions"></div>
+            </div>
+            <div class="notification-links">
+                <a href="${courseUrl}" target="_blank" class="notification-link primary">Open Course</a>
+                ${couponLink ? `<a href="${couponLink}" target="_blank" class="notification-link secondary">Coupon Link</a>` : ''}
+            </div>
+            ${hasCoupon ? `
+                <div class="notification-coupon-row">
+                    <span class="notification-coupon-label">Coupon</span>
+                    <button type="button" class="notification-coupon-code" data-coupon="${(notification.couponCode || '').replace(/"/g, '&quot;')}">${notification.couponCode}</button>
+                </div>
+            ` : '<div class="notification-free-note">This course is free only until the deadline above.</div>'}
+        `;
+
+        const actionBox = card.querySelector('.notification-actions');
+        if (isEditMode && actionBox) {
+            const editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'notification-icon-btn';
+            editBtn.title = 'Edit';
+            editBtn.textContent = '✏️';
+            editBtn.addEventListener('click', () => openNotificationModal(notification));
+
+            const deleteBtn = document.createElement('button');
+            deleteBtn.type = 'button';
+            deleteBtn.className = 'notification-icon-btn danger';
+            deleteBtn.title = 'Delete';
+            deleteBtn.textContent = '✕';
+            deleteBtn.addEventListener('click', () => deleteNotificationAlert(notification.id));
+
+            actionBox.appendChild(editBtn);
+            actionBox.appendChild(deleteBtn);
+        }
+
+        const couponBtn = card.querySelector('.notification-coupon-code');
+        if (couponBtn) {
+            couponBtn.addEventListener('click', () => copyNotificationCoupon(couponBtn.dataset.coupon || ''));
+        }
+
+        list.appendChild(card);
+    });
+}
+
+async function saveNotificationAlert() {
+    if (!isEditMode) return;
+
+    const type = document.getElementById('notification-type').value;
+    const title = document.getElementById('notification-title').value.trim();
+    const url = document.getElementById('notification-url').value.trim();
+    const couponCode = document.getElementById('notification-coupon-code').value.trim();
+    const couponUrl = document.getElementById('notification-coupon-url').value.trim();
+    const validUntil = document.getElementById('notification-valid-until').value;
+
+    if (!title || !url || !validUntil) {
+        alert('Course title, course URL, and the date field are required.');
+        return;
+    }
+
+    const payload = {
+        title,
+        url: ensureAbsoluteUrl(url),
+        offerType: type,
+        couponCode,
+        couponUrl: couponUrl ? ensureAbsoluteUrl(couponUrl) : '',
+        validUntil,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    };
+
+    if (type === 'coupon' && !couponCode) {
+        alert('Coupon code is required for coupon deals.');
+        return;
+    }
+
+    if (type === 'limited') {
+        payload.couponCode = '';
+        payload.couponUrl = '';
+    }
+
+    try {
+        if (editingNotificationId) {
+            await db.collection('course_notifications').doc(editingNotificationId).update(payload);
+            showToast('✅ Deal updated');
+        } else {
+            payload.order = Date.now();
+            payload.createdAt = firebase.firestore.FieldValue.serverTimestamp();
+            await db.collection('course_notifications').add(payload);
+            showToast('✅ Deal published');
+        }
+
+        closeNotificationModal();
+    } catch (error) {
+        console.error('Error saving notification alert:', error);
+        alert('Failed to save alert: ' + error.message);
+    }
+}
+
+async function deleteNotificationAlert(id) {
+    if (!isEditMode) return;
+    if (!confirm('Delete this alert?')) return;
+
+    try {
+        await db.collection('course_notifications').doc(id).delete();
+        showToast('🗑️ Deal deleted');
+    } catch (error) {
+        console.error('Error deleting notification alert:', error);
+        alert('Failed to delete alert: ' + error.message);
+    }
+}
+
+async function copyNotificationCoupon(code) {
+    if (!code) return;
+    try {
+        await navigator.clipboard.writeText(code);
+        showToast('✅ Coupon copied');
+    } catch (error) {
+        console.error('Copy failed:', error);
+        showToast('⚠️ Copy failed');
+    }
+}
 
 function renderParallel() {
     const container = document.getElementById('tab-parallel');
@@ -3791,11 +4080,15 @@ function switchPanel(p) {
     document.querySelectorAll('.panel-tab').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.panel-content').forEach(c => c.classList.remove('active'));
 
+    const activeTabBtn = document.querySelector(`.panel-tab[data-panel="${p}"]`);
+    if (activeTabBtn) activeTabBtn.classList.add('active');
+
     if (p === 'parallel') {
-        document.querySelectorAll('.panel-tab')[0].classList.add('active');
         document.getElementById('tab-parallel').classList.add('active');
+    } else if (p === 'notifications') {
+        document.getElementById('tab-notifications').classList.add('active');
+        renderNotifications();
     } else if (p === 'squad') {
-        document.querySelectorAll('.panel-tab')[1].classList.add('active');
         document.getElementById('tab-squad').classList.add('active');
         fetchLeaderboard();
     }

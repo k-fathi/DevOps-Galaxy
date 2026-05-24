@@ -121,10 +121,14 @@
         <div class="side-panel" id="side-panel">
             <div class="panel-toggle" onclick="toggleSidePanel()" title="Toggle Panel">‹</div>
             <div class="panel-tabs">
-                <div class="panel-tab active" onclick="switchPanel('parallel')">Parallel Studies</div>
-                <div class="panel-tab" onclick="switchPanel('squad')">Leaderboard</div>
+                <div class="panel-tab active" data-panel="parallel" onclick="switchPanel('parallel')">Parallel Studies
+                </div>
+                <div class="panel-tab" data-panel="notifications" onclick="switchPanel('notifications')">Udemy Deals
+                </div>
+                <div class="panel-tab" data-panel="squad" onclick="switchPanel('squad')">Leaderboard</div>
             </div>
             <div id="tab-parallel" class="panel-content active"></div>
+            <div id="tab-notifications" class="panel-content"></div>
             <div id="tab-squad" class="panel-content">
                 <div id="leaderboard-list" style="text-align:center; color:var(--text-muted); margin-top:20px;">
                     Loading...
@@ -513,6 +517,72 @@
                 </div>
                 <button class="action-btn" onclick="saveMainResourceEdit()" style="width:100%; padding:15px;">Save
                     Changes</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Course Notification Modal (Udemy Coupon / Limited-Time Free Alerts) -->
+    <div id="notification-edit-modal">
+        <div class="modal-card" style="max-width:520px; height:auto; min-height:unset;">
+            <div class="modal-header">
+                <h2 id="notification-modal-title">Add Udemy Deal</h2>
+                <button class="icon-btn" onclick="closeNotificationModal()" style="width:30px; height:30px;">✕</button>
+            </div>
+            <div class="modal-body" style="padding:20px; overflow-y:auto;">
+                <input type="hidden" id="edit-notification-id">
+
+                <div style="margin-bottom:15px;">
+                    <label style="display:block; font-size:0.8rem; color:var(--text-muted); margin-bottom:5px;">Deal
+                        Type</label>
+                    <select id="notification-type" class="dark-input" style="width:100%;"
+                        onchange="syncNotificationFormMode()">
+                        <option value="coupon">Coupon Deal</option>
+                        <option value="limited">Limited-Time Free</option>
+                    </select>
+                </div>
+
+                <div style="margin-bottom:15px;">
+                    <label style="display:block; font-size:0.8rem; color:var(--text-muted); margin-bottom:5px;">Course
+                        Title</label>
+                    <input type="text" id="notification-title" class="dark-input" style="width:100%;"
+                        placeholder="e.g. AWS Certified DevOps Engineer">
+                </div>
+
+                <div style="margin-bottom:15px;">
+                    <label style="display:block; font-size:0.8rem; color:var(--text-muted); margin-bottom:5px;">Course
+                        URL</label>
+                    <input type="text" id="notification-url" class="dark-input" style="width:100%;"
+                        placeholder="https://www.udemy.com/course/...">
+                </div>
+
+                <div style="margin-bottom:15px;">
+                    <label style="display:block; font-size:0.8rem; color:var(--text-muted); margin-bottom:5px;">Coupon
+                        Code (required for coupon deals)</label>
+                    <input type="text" id="notification-coupon-code" class="dark-input" style="width:100%;"
+                        placeholder="e.g. DEVOPS100OFF">
+                </div>
+
+                <div style="margin-bottom:15px;">
+                    <label style="display:block; font-size:0.8rem; color:var(--text-muted); margin-bottom:5px;">Coupon
+                        Link (optional)</label>
+                    <input type="text" id="notification-coupon-url" class="dark-input" style="width:100%;"
+                        placeholder="https://www.udemy.com/.../coupon/...">
+                </div>
+
+                <div style="margin-bottom:10px;">
+                    <label id="notification-valid-label"
+                        style="display:block; font-size:0.8rem; color:var(--text-muted); margin-bottom:5px;">Coupon
+                        Valid Until</label>
+                    <input type="date" id="notification-valid-until" class="dark-input" style="width:100%;">
+                </div>
+
+                <div style="font-size:0.75rem; color:var(--text-muted); line-height:1.5; margin-bottom:15px;">
+                    Use this section only for coupon deals or courses that are free for a limited time. Always-free
+                    courses should go into the regular course list.
+                </div>
+
+                <button class="action-btn" onclick="saveNotificationAlert()" style="width:100%; padding:15px;">Save
+                    Deal</button>
             </div>
         </div>
     </div>
